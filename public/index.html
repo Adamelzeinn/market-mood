@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Market Mood</title>
+<meta name="description" content="One emoji for how the market feels. No numbers.">
+<style>
+  :root{
+    --bg:#f6f4f0;
+    --card:#fffefb;
+    --ink:#20201d;
+    --muted:#6f6c64;
+    --hair:#e2ded5;
+    --accent:#3f5c48;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#15171a;
+      --card:#1c1f23;
+      --ink:#eceae4;
+      --muted:#9a9790;
+      --hair:#2b2f34;
+      --accent:#9bbfa6;
+    }
+  }
+
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;
+    background:var(--bg);
+    color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;
+    -webkit-font-smoothing:antialiased;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    padding:24px;
+  }
+
+  main{
+    width:100%;
+    max-width:420px;
+    background:var(--card);
+    border:1px solid var(--hair);
+    border-radius:20px;
+    padding:40px 28px 28px;
+    text-align:center;
+  }
+
+  /* The face: either a meme image or, where there is no image, an emoji. */
+  .face{
+    min-height:140px;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+  }
+  .face img{
+    display:block;
+    max-width:100%;
+    max-height:40vh;
+    object-fit:contain;
+    border-radius:12px;
+    transition:opacity .25s ease;
+  }
+  .emoji{
+    font-size:84px;
+    line-height:1.1;
+    margin:0;
+    font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;
+    transition:opacity .25s ease;
+  }
+  .emoji.waiting,
+  .face img.waiting{opacity:.25}
+  [hidden]{display:none !important}
+
+  .state{
+    margin:14px 0 0;
+    font-size:15px;
+    font-weight:600;
+    letter-spacing:.16em;
+    text-transform:uppercase;
+    color:var(--accent);
+  }
+
+  .line{
+    margin:14px auto 0;
+    max-width:30ch;
+    font-size:19px;
+    line-height:1.5;
+    color:var(--ink);
+  }
+
+  .headlines{
+    margin:28px 0 0;
+    padding:20px 0 0;
+    border-top:1px solid var(--hair);
+    list-style:none;
+    text-align:left;
+  }
+  .headlines li{
+    font-size:14px;
+    line-height:1.45;
+    color:var(--muted);
+    padding-left:14px;
+    position:relative;
+    margin-bottom:10px;
+  }
+  .headlines li:last-child{margin-bottom:0}
+  .headlines li::before{
+    content:"";
+    position:absolute;left:0;top:.6em;
+    width:5px;height:5px;border-radius:50%;
+    background:var(--hair);
+  }
+
+  footer{
+    margin-top:28px;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:12px;
+  }
+  .updated{font-size:13px;color:var(--muted)}
+
+  button{
+    font:inherit;
+    font-size:13px;
+    color:var(--muted);
+    background:transparent;
+    border:1px solid var(--hair);
+    border-radius:999px;
+    padding:8px 16px;
+    cursor:pointer;
+  }
+  button:hover:not(:disabled){color:var(--ink);border-color:var(--muted)}
+  button:disabled{opacity:.45;cursor:default}
+
+  .note{
+    margin:18px 0 0;
+    font-size:12px;
+    color:var(--muted);
+    line-height:1.5;
+  }
+</style>
+</head>
+<body>
+
+<main>
+  <div class="face">
+    <img id="face" alt="" hidden>
+    <p class="emoji waiting" id="emoji">&#x1F4AD;</p>
+  </div>
+  <p class="state" id="state">Reading the room</p>
+  <p class="line" id="line">One moment.</p>
+
+  <ul class="headlines" id="headlines" hidden></ul>
+
+  <footer>
+    <span class="updated" id="updated"></span>
+    <button id="again" type="button">Check again</button>
+  </footer>
+
+  <p class="note">No prices, no percentages, no charts. That is the point.</p>
+</main>
+
+<script>
+/* ---------------------------------------------------------------
+   The page does almost nothing: it asks the server for one small
+   answer and shows it. All the thinking happens server-side.
+   --------------------------------------------------------------- */
+
+/* ===== THE FACES — one line per mood ==============================
+   To swap a face: drop the new image into the images/ folder and change
+   the filename on that line. Nothing else needs touching.
+   file:null  means "no image, use the emoji from mood-logic.js instead".
+   maxWidth stops a small file being blown up into a blurry mess.        */
+var MOOD_IMAGES = {
+  'Very bad': { file: 'images/very-bad-crying-jordan.jpg', maxWidth: '320px' },
+  'Bad':      { file: 'images/very-bad-crying-jordan.jpg', maxWidth: '320px' },
+  'Flat':     { file: null,                                maxWidth: null    },
+  'Good':     { file: 'images/good-obama-not-bad.jpg',     maxWidth: '300px' },
+  'Great':    { file: 'images/great-vince-mcmahon.jpg',    maxWidth: '200px' },
+  'Unknown':  { file: null,                                maxWidth: null    }
+};
+/* ================================================================== */
+
+var COOLDOWN_MINUTES = 10;          // how long the button stays asleep
+var COOLDOWN_KEY = 'marketMoodLastCheck';
+
+var el = {
+  face: document.getElementById('face'),
+  emoji: document.getElementById('emoji'),
+  state: document.getElementById('state'),
+  line: document.getElementById('line'),
+  headlines: document.getElementById('headlines'),
+  updated: document.getElementById('updated'),
+  again: document.getElementById('again')
+};
+
+/* Show the meme for this mood. If there is no file for it, or the file
+   fails to load, fall straight back to the emoji. */
+function showFace(data){
+  var emoji = data.emoji || '🤷';
+  var meme = MOOD_IMAGES[data.state];
+
+  function useEmoji(){
+    el.face.onload = null;
+    el.face.onerror = null;
+    el.face.hidden = true;
+    el.face.removeAttribute('src');
+    el.emoji.textContent = emoji;
+    el.emoji.hidden = false;
+    el.emoji.classList.remove('waiting');
+  }
+
+  if (!meme || !meme.file) { useEmoji(); return; }
+
+  el.face.onerror = useEmoji;                 // broken or missing file
+  el.face.onload = function(){
+    el.emoji.hidden = true;
+    el.face.hidden = false;
+  };
+  el.face.alt = data.state || '';
+  el.face.style.maxWidth = meme.maxWidth || '100%';
+  el.face.classList.remove('waiting');
+  el.emoji.classList.remove('waiting');
+  el.face.src = meme.file;
+}
+
+function show(data){
+  showFace(data);
+  el.state.textContent = data.state || 'Unknown';
+  el.line.textContent = data.line || '';
+
+  el.headlines.innerHTML = '';
+  if (data.headlines && data.headlines.length){
+    data.headlines.forEach(function(t){
+      var li = document.createElement('li');
+      li.textContent = t;
+      el.headlines.appendChild(li);
+    });
+    el.headlines.hidden = false;
+  } else {
+    el.headlines.hidden = true;
+  }
+
+  el.updated.textContent = data.updated ? 'Updated ' + data.updated : '';
+}
+
+function failQuietly(){
+  show({
+    emoji: '🤷',
+    state: 'Unknown',
+    line: "Can't read the market right now. Try later.",
+    headlines: [],
+    updated: ''
+  });
+}
+
+function load(){
+  // dim whichever face is on screen while we wait
+  el.emoji.classList.add('waiting');
+  el.face.classList.add('waiting');
+  // /api/mood is the tidy alias set up in netlify.toml; the second
+  // path is where Netlify actually puts the function.
+  fetch('/api/mood')
+    .then(function(r){ return r.ok ? r.json() : Promise.reject(); })
+    .catch(function(){
+      return fetch('/.netlify/functions/mood').then(function(r){ return r.json(); });
+    })
+    .then(show)
+    .catch(failQuietly);
+}
+
+/* ---- the one button, deliberately slow ---- */
+function cooldownLeft(){
+  var last = parseInt(localStorage.getItem(COOLDOWN_KEY) || '0', 10);
+  var elapsed = Date.now() - last;
+  return Math.max(0, COOLDOWN_MINUTES * 60 * 1000 - elapsed);
+}
+
+function refreshButton(){
+  var left = cooldownLeft();
+  el.again.disabled = left > 0;
+  el.again.textContent = left > 0 ? 'Checked recently' : 'Check again';
+  if (left > 0) setTimeout(refreshButton, Math.min(left, 15000));
+}
+
+el.again.addEventListener('click', function(){
+  if (cooldownLeft() > 0) return;
+  localStorage.setItem(COOLDOWN_KEY, String(Date.now()));
+  refreshButton();
+  load();
+});
+
+load();
+refreshButton();
+</script>
+</body>
+</html>

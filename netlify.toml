@@ -1,0 +1,19 @@
+# Netlify settings for Market Mood.
+# No build step: index.html is served as-is, the function is bundled.
+
+[build]
+  # Only the "public" folder goes on the internet, so this README and the
+  # test file stay off it.
+  publish = "public"
+  functions = "netlify/functions"
+
+[build.environment]
+  # Node 18+ gives the function a built-in fetch, so there are no packages
+  # to install and no package.json to maintain.
+  NODE_VERSION = "20"
+
+# A tidier URL for the page to call.
+[[redirects]]
+  from = "/api/mood"
+  to = "/.netlify/functions/mood"
+  status = 200
